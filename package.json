@@ -1,0 +1,10 @@
+{
+  "name": "nereye-veri",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "dependencies": {
+    "@duckdb/node-api": "^2.0.1-r.2",
+    "osm-pbf-parser-node": "^1.1.4"
+  }
+}
