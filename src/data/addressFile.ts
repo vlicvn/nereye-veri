@@ -28,6 +28,7 @@ export type AddressHit = {
   position: LngLat;
   /** Kapı istendiyse ne kadar kesin olduğu; istenmediyse yok */
   precision?: 'door' | 'near' | 'street' | 'area';
+  isStreet: boolean;
 };
 
 const PREFIX_BYTES = 8;
@@ -317,7 +318,8 @@ const fullNameIn = (line: string) => /^[^\t]*\t=\t(.*)$/.exec(line)?.[1];
 const isRepeat = (a: Row, b: Row) =>
   a.name === b.name && distanceM([a.lon, a.lat], [b.lon, b.lat]) < SAME_STREET_M;
 
-const hitOf = ({ name, hood, area, lat, lon }: Row): AddressHit => ({
+const hitOf = ({ kind, name, hood, area, lat, lon }: Row): AddressHit => ({
+  isStreet: isStreet(kind),
   name, detail: [hood, area].filter(Boolean).join(', '), position: [lon, lat],
 });
 const doorHit = (row: Row, [no, lat, lon]: DoorPoint): AddressHit => ({
