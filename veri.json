@@ -1,0 +1,35 @@
+{
+  "format": 1,
+  "release": 20270101,
+  "files": {
+    "places": {
+      "name": "places.db",
+      "size": 48693998,
+      "md5": "2da008fcad7b242aad90d2a4cfc66d92"
+    },
+    "addresses": {
+      "name": "addresses.db",
+      "size": 30427282,
+      "md5": "b01706b074a769a256221e6296216411"
+    }
+  },
+  "counts": {
+    "fuel": 18440,
+    "charging": 1629,
+    "parking": 23993,
+    "food": 165807,
+    "cafe": 78042,
+    "market": 84063,
+    "pharmacy": 29585,
+    "hospital": 9169,
+    "bank": 34759,
+    "hotel": 49025,
+    "repair": 24536,
+    "wash": 8753,
+    "mosque": 55197,
+    "toilet": 2994,
+    "rest": 789,
+    "cameras": 1367,
+    "streets": 356236
+  }
+}
