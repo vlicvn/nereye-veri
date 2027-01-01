@@ -308,6 +308,27 @@ for (const street of rows) {
   doorTotal += street.doors.length;
 }
 gaps.sort((a, b) => a - b);
+
+// ---- yerleşimin sokakları ve adın sonundan arama
+const MAX_STREETS = 300;
+const bareKey = (name) => keyOf(parseAddress(name.replace(/\s+(Mahallesi|Mah\.?|Köyü)$/i, '')).words.map((w) => ({ text: w.text })));
+const byPlace = new Map();
+for (const row of rows) if (row.kind === 'mahalle' || row.kind === 'koy') byPlace.set(`${row.key}|${row.area}`, row);
+let linked = 0;
+for (const row of rows) {
+  if (!row.seen) continue;
+  const homes = new Set(row.hood.split(' / ').map((h) => byPlace.get(`${bareKey(h)}|${row.area}`)).filter(Boolean));
+  for (const home of homes) (home.streets ??= []).push(row);
+  if (homes.size > 0) linked++;
+}
+for (const row of rows) {
+  if (row.streets) row.streets = row.streets.sort((a, b) => b.weight - a.weight).slice(0, MAX_STREETS);
+  const words = parseAddress(row.name).words.filter((w) => !w.street && !w.area);
+  // "Tunalı Hilmi Caddesi" → "hilmi"; sayı ve çok kısa kalanlar ad sayılmaz.
+  row.shortKeys = [...new Set(words.slice(1).map((_, i) => keyOf(words.slice(i + 1))))]
+    .filter((k) => k.length >= 4 && !/^\d/.test(k) && k !== row.key);
+}
+console.log(`${linked} sokak ${[...byPlace.values()].filter((r) => r.streets).length} yerleşime bağlandı`);
 console.log(`kapı no: OSM ${osmDoors}, yerlerden ${placeDoors}, tekil ${doorTotal}; haritada olmayan sokak ${drawnFromPlaces}`);
 console.log(`iki kaynakta da olan ${gaps.length} kapı arasındaki fark: ortanca ${gaps[gaps.length >> 1]?.toFixed(0)} m, %90 ${gaps[Math.floor(gaps.length * 0.9)]?.toFixed(0)} m`);
 const release = dataRelease(version);

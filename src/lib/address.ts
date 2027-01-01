@@ -48,7 +48,7 @@ export function parseAddress(text: string): ParsedAddress {
     if (DOOR_WORDS.test(token) && isNumber(next)) {
       door = parseInt(next, 10);
       i++;
-    } else if (door !== undefined && FLAT_WORDS.test(token) && next !== undefined && next.length < 4) {
+    } else if (door !== undefined && FLAT_WORDS.test(token) && (next === undefined || next.length < 4)) {
       i++;
     } else if (/^\d{5}$/.test(token) && !namesStreet && words.length > 0) {
       // posta kodu
@@ -62,6 +62,67 @@ export function parseAddress(text: string): ParsedAddress {
     }
   }
   return { words, door };
+}
+
+/** Yazılmakta olan ya da bir harfi yanlış tür: "cadd", "cadesi", "sokk" */
+const TYPE_SPELLINGS: [string, Omit<Word, 'text'>][] = [
+  ['caddesi', { street: 'cadde' }], ['cadde', { street: 'cadde' }],
+  ['sokak', { street: 'sokak' }], ['sokagi', { street: 'sokak' }],
+  ['bulvari', { street: 'bulvar' }], ['mahallesi', { area: true }], ['mahalle', { area: true }],
+];
+const MIN_TYPE_LETTERS = 4;
+
+export type SearchQuery = ParsedAddress & {
+  /** "no:" yazıldı, numara henüz yazılmadı */
+  wantsDoor: boolean;
+};
+
+/** Arama kutusundaki yazı yarım olabilir; isLoose ise tür adındaki bir harflik hata da düzeltilir. */
+export function parseQuery(text: string, isLoose = false): SearchQuery {
+  const started = fold(text).replace(/[\s,]+(?:kapi\s*)?(?:n|no|nu|num|numara|numarasi|nolu)\s*[:.]?\s*$/, '');
+  const wantsDoor = started !== '' && started !== fold(text);
+  const { words, door } = parseAddress(wantsDoor ? started : text);
+  return {
+    door,
+    wantsDoor: wantsDoor && door === undefined,
+    words: words.map((word, i) => {
+      if (i === 0 || word.street || word.area || word.text.length < MIN_TYPE_LETTERS) return word;
+      const isLast = i === words.length - 1;
+      const spelling = TYPE_SPELLINGS.find(
+        ([name]) => (isLast && name.startsWith(word.text)) || (isLoose && isOneEditAway(word.text, name)),
+      );
+      return spelling ? { text: word.text, ...spelling[1] } : word;
+    }),
+  };
+}
+
+/** Tek harf fazla, eksik, yanlış ya da iki komşu harf yer değiştirmiş */
+export function isOneEditAway(a: string, b: string): boolean {
+  if (Math.abs(a.length - b.length) > 1) return false;
+  let i = 0;
+  while (i < a.length && a[i] === b[i]) i++;
+  const rest = (text: string, from: number) => text.slice(from);
+  return (
+    rest(a, i + 1) === rest(b, i + 1) || rest(a, i) === rest(b, i + 1) || rest(a, i + 1) === rest(b, i) ||
+    (a[i] === b[i + 1] && a[i + 1] === b[i] && rest(a, i + 2) === rest(b, i + 2))
+  );
+}
+
+const ALPHABET = 'abcdefghijklmnopqrstuvwxyz';
+/** Bir harfi düzeltilmiş bütün yazımlar */
+export function oneEditSpellings(key: string): string[] {
+  const found = new Set<string>();
+  for (let i = 0; i <= key.length; i++) {
+    const [before, after] = [key.slice(0, i), key.slice(i)];
+    if (after) found.add(before + after.slice(1));
+    if (after.length > 1) found.add(before + after[1] + after[0] + after.slice(2));
+    for (const letter of ALPHABET) {
+      found.add(before + letter + after);
+      if (after) found.add(before + letter + after.slice(1));
+    }
+  }
+  found.delete(key);
+  return [...found];
 }
 
 /** Boşluksuz anahtar: "Yeni Dodurga" ile "yenidodurga" aynıdır. */

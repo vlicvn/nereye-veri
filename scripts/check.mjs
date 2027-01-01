@@ -33,13 +33,14 @@ for (const layer of Object.keys(places.layers)) {
   if (!layer.endsWith('~')) counts[layer] = (await places.rows(layer, [WORLD])).length;
 }
 counts.streets = 0;
-for (let b = 0; b < addresses.keys.length; b++) counts.streets += (await addresses.block(b)).length;
+for (let b = 0; b < addresses.keys.length; b++) counts.streets += (await addresses.block(b)).filter((line) => !line.includes('\t=\t')).length;
 console.table(counts);
 for (const [name, least] of Object.entries(LEAST)) assert.ok(counts[name] >= least, `${name}: ${counts[name]}, en az ${least} olmalı`);
 for (const [name, before] of Object.entries(previous.counts ?? {})) {
   assert.ok(counts[name] >= before * (1 - MAX_LOSS), `${name}: ${before} iken ${counts[name]} oldu`);
 }
-for (const [query, area] of [['bağdat caddesi kadıköy', 'İstanbul'], ['tunalı hilmi caddesi', 'Ankara'], ['bozüyük', 'Bilecik']]) {
+for (const [query, area] of [['bağdat caddesi kadıköy', 'İstanbul'], ['tunalı hilmi caddesi', 'Ankara'], ['bozüyük', 'Bilecik'],
+  ['hilmi caddesi', 'Çankaya'], ['yeni dodurga no:', 'Bozüyük']]) {
   const hits = await addresses.search(query);
   assert.ok(hits.some((h) => h.detail.includes(area)), `"${query}" ${area} içinde bulunamadı`);
 }
