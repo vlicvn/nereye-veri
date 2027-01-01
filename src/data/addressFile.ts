@@ -21,7 +21,7 @@ type Row = {
   /** Adının yalnızca sonu yazılarak bulundu. */
   isShort?: boolean;
 };
-type Found = { row: Row; distance: number };
+type Found = { row: Row; distance: number; matched: number };
 export type AddressHit = {
   name: string;
   detail: string;
@@ -38,6 +38,7 @@ const MAX_CACHED_BLOCKS = 200;
 const MAX_PREFIX_BLOCKS = 24;
 const MIN_PREFIX = 3;
 const MAX_WORDS = 9;
+const MAX_STREET_WORDS = 6;
 const MAX_HITS = 20;
 /** Adın tamamıyla bu kadar sonuç çıkmadıysa bir kısmıyla bulunanlar da eklenir. */
 const ENOUGH_HITS = 5;
@@ -107,13 +108,49 @@ export class AddressFile {
    */
   async search(query: string, near?: LngLat, isLoose = false): Promise<AddressHit[]> {
     const { words: all, door, wantsDoor } = parseQuery(query, isLoose);
-    const words = all.slice(0, MAX_WORDS);
-    const streetAt = words.findLastIndex((w) => w.street);
+    const kept: Found[] = [];
+    const streetsAt = all.flatMap((w, i) => (w.street && i > 0 ? [i] : []));
+    if (streetsAt.length > 0) {
+      // Birden çok sokak yazıldıysa kapı sonuncusundadır: "Hukukçular Caddesi, Aydınlık Sk. 18"
+      for (const at of streetsAt.reverse()) {
+        const hits = await this.streetBefore(all, at, near, isLoose);
+        this.keepNearest(kept, hits, door !== undefined);
+        if (kept.length > 0) break;
+      }
+    } else {
+      await this.searchUntyped(kept, all.slice(0, MAX_WORDS), { near, isLoose, door, wantsDoor });
+    }
+    if (kept.length === 0) return [];
+    return door === undefined ? this.list(kept, wantsDoor) : this.locate(kept, door);
+  }
+
+  /**
+   * Türü yazılmış sokak: adı türden hemen öncedir, uzunu önce denenir. Kalan kelimelerden mahalleyi, ilçeyi
+   * ya da ili en çok tutan satırlar kalır; "Onat Plaza" gibi adreste geçmeyenler aramayı bozmaz.
+   */
+  private async streetBefore(words: Word[], at: number, near: LngLat | undefined, isLoose: boolean): Promise<Found[]> {
+    const from = words.slice(0, at).findLastIndex((w) => w.street || w.area) + 1;
+    let otherKind: Found[] = [];
+    for (let start = Math.max(from, at - MAX_STREET_WORDS); start < at; start++) {
+      const rows = await (isLoose ? this.looseRows : this.rows).call(this, keyOf(words.slice(start, at)), false);
+      const streets = rows.filter((row) => isStreet(row.kind));
+      const rest = [...words.slice(0, start), ...words.slice(at + 1)].filter((w) => !w.street && !w.area);
+      const sameKind = bestPlaced(streets.filter((row) => row.kind === words[at].street), rest, near, isLoose);
+      if (sameKind.length > 0) return sameKind;
+      // "Cadde" diye bilinen yer haritada sokak olabilir.
+      if (otherKind.length === 0) otherKind = bestPlaced(streets, rest, near, isLoose);
+    }
+    return otherKind;
+  }
+
+  private async searchUntyped(
+    kept: Found[],
+    words: Word[],
+    { near, isLoose, door, wantsDoor }: { near?: LngLat; isLoose: boolean; door?: number; wantsDoor: boolean },
+  ) {
     const areaAt = words.findLastIndex((w) => w.area);
     // Tür yazıldıysa ad ondan hemen öncedir; yazılmadıysa her kelime grubu denenir, uzunu önce.
-    const endAt = streetAt > 0 ? streetAt : areaAt > 0 ? areaAt : undefined;
-    const typed = streetAt > 0 ? words[streetAt].street : undefined;
-    const kept: Found[] = [];
+    const endAt = areaAt > 0 ? areaAt : undefined;
     for (let length = endAt ?? words.length; length > 0; length--) {
       const hits: Found[] = [];
       const starts = endAt === undefined
@@ -122,35 +159,29 @@ export class AddressFile {
       for (const start of starts) {
         const end = start + length;
         const name = words.slice(start, end);
-        if (name.some((w) => w.street || w.area)) continue;
-        const rest = [...words.slice(0, start), ...words.slice(end)].filter((w) => !w.street && !w.area);
+        if (name.some((w) => w.area)) continue;
+        const rest = [...words.slice(0, start), ...words.slice(end)].filter((w) => !w.area);
         const key = keyOf(name);
         // Son kelime yazılıyor olabilir; numara ya da tür geldiyse ad tamamlanmıştır.
         const isTyping = end === words.length && door === undefined && !wantsDoor;
-        for (const row of await (isLoose ? this.looseRows(key, isTyping) : this.rows(key, isTyping))) {
-          if (typed ? row.kind !== typed : endAt !== undefined && isStreet(row.kind)) continue;
-          if (!matches(fold(`${row.hood} ${row.area} ${row.name}`), rest, isLoose)) continue;
-          const isInArea = rest.length > 0 && matches(fold(row.area), rest, isLoose);
-          const distance =
-            (near ? distanceM(near, [row.lon, row.lat]) / 1000 : 0) -
-            (isInArea ? NAMED_AREA_KM : 0) + (row.isShort ? SHORT_NAME_KM : 0);
-          hits.push({ row, distance });
-        }
+        const rows = (await (isLoose ? this.looseRows(key, isTyping) : this.rows(key, isTyping)))
+          .filter((row) => endAt === undefined || !isStreet(row.kind));
+        // Türü belli olmayan yazıda kalan kelimelerin hepsi tutmalı; yoksa işletme adları adres sanılır.
+        hits.push(...bestPlaced(rows, rest, near, isLoose).filter(({ matched }) =>
+          matched === rest.length || (endAt !== undefined && rest.length > 0)));
       }
       this.keepNearest(kept, hits, door !== undefined);
       if (kept.length >= (door === undefined ? ENOUGH_HITS : 1)) break;
     }
-    if (kept.length === 0) return [];
-    return door === undefined ? this.list(kept, wantsDoor) : this.locate(kept, door);
   }
 
   /** Yakından uzağa ekler; aynı sokağın parçaları bir kez alınır. */
   private keepNearest(kept: Found[], hits: Found[], hasDoor: boolean) {
     const score = ({ row, distance }: Found) =>
       distance - (hasDoor ? Math.min(30, row.doorCount) : (HEAD_START_KM[row.kind] ?? 0));
-    for (const { row, distance } of hits.sort((a, b) => score(a) - score(b))) {
+    for (const hit of hits.sort((a, b) => score(a) - score(b))) {
       if (kept.length === MAX_HITS) break;
-      if (!kept.some(({ row: k }) => isRepeat(k, row))) kept.push({ row, distance });
+      if (!kept.some(({ row }) => isRepeat(row, hit.row))) kept.push(hit);
     }
   }
 
@@ -326,14 +357,29 @@ const doorHit = (row: Row, [no, lat, lon]: DoorPoint): AddressHit => ({
   ...hitOf(row), name: `${row.name} No: ${no}`, position: [lon, lat], precision: 'door',
 });
 
-/** Adın dışındaki kelimeler mahalle, ilçe ya da ilde geçmeli: "bağdat caddesi kadıköy" */
-function matches(place: string, rest: Word[], isLoose: boolean): boolean {
+/** Adın dışındaki kelimelerden en çoğunu tutan satırlar: "bağdat caddesi kadıköy" → Kadıköy'deki */
+function bestPlaced(rows: Row[], rest: Word[], near: LngLat | undefined, isLoose: boolean): Found[] {
+  const found = rows.map((row) => {
+    const isInArea = rest.length > 0 && countMatches(fold(row.area), rest, isLoose) > 0;
+    return {
+      row,
+      matched: countMatches(fold(`${row.hood} ${row.area} ${row.name}`), rest, isLoose),
+      distance:
+        (near ? distanceM(near, [row.lon, row.lat]) / 1000 : 0) -
+        (isInArea ? NAMED_AREA_KM : 0) + (row.isShort ? SHORT_NAME_KM : 0),
+    };
+  });
+  const most = Math.max(0, ...found.map(({ matched }) => matched));
+  return found.filter(({ matched }) => matched === most);
+}
+
+function countMatches(place: string, rest: Word[], isLoose: boolean): number {
   const parts = place.split(/[^a-z0-9]+/);
-  return rest.every(({ text }) =>
+  return rest.filter(({ text }) =>
     parts.some(
       (part) =>
         part.startsWith(text) ||
         (isLoose && text.length >= MIN_LOOSE &&
           [-1, 0, 1].some((extra) => isOneEditAway(text, part.slice(0, text.length + extra)))),
-    ));
+    )).length;
 }
