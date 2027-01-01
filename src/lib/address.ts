@@ -158,15 +158,3 @@ export function locateDoor(
     .sort((a, b) => Math.abs(a[0] - wanted) - Math.abs(b[0] - wanted))[0];
   return closest && { lat: closest[1], lon: closest[2], exact: false };
 }
-
-/** Yapıştırılan koordinat ya da harita bağlantısı: "39.92, 32.85", ".../@39.92,32.85,17z" */
-export function parseCoordinates(text: string): [lon: number, lat: number] | undefined {
-  const match = /(-?\d{1,2}\.\d{3,})\s*[,;\s]\s*(-?\d{1,3}\.\d{3,})/.exec(decodeURIComponentSafe(text));
-  if (!match) return undefined;
-  const [lat, lon] = [Number(match[1]), Number(match[2])];
-  return Math.abs(lat) <= 90 && Math.abs(lon) <= 180 ? [lon, lat] : undefined;
-}
-
-function decodeURIComponentSafe(text: string): string {
-  return text.replace(/%2C/gi, ',').replace(/%20|\+/g, ' ');
-}
