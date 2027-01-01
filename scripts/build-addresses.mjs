@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { DuckDBInstance } from '@duckdb/node-api';
 import { keyOf, parseAddress } from '../src/lib/address.ts';
 import { dataRelease } from './release.mjs';
+import { buildingsIn } from './building-names.mjs';
 import { encodeAddressFile } from './address-file.mjs';
 
 const root = new URL('../', import.meta.url);
@@ -22,6 +23,8 @@ const DOOR_TO_STREET_M = 250;
 const HOOD_WITHIN_M = 2500;
 /** Haritada çizilmemiş sokak ancak bu kadar yer aynı adresi yazıyorsa eklenir. */
 const MIN_WITNESSES = 2;
+/** Aynı adı yazan yerler bu kadar yakınsa aynı binadır. */
+const SAME_BUILDING_M = 150;
 const TYPE_LABELS = { cadde: 'Caddesi', sokak: 'Sokak', bulvar: 'Bulvarı' };
 
 const RAD = Math.PI / 180;
@@ -70,9 +73,28 @@ await db.run(`CREATE TABLE way AS SELECT way, any_value(name) AS name, list(stru
 await db.run(`CREATE TABLE addr AS SELECT row_number() OVER () AS id, lat, lon, addr FROM '${path(`.cache/${parquet}`)}'
   WHERE conf >= 0.5 AND addr IS NOT NULL AND regexp_matches(addr, '\\d')
     AND regexp_matches(addr, '(?i)(cad|cd|sok|sk|bul|blv)')`);
+// Apartman, site ve plaza adları: yerlerin adlarından ve adreslerinden, OpenStreetMap'teki binalardan
+const named = [];
+const collect = (text, lat, lon) => {
+  for (const { key, name } of buildingsIn(text)) named.push({ key, name, lat, lon });
+};
+for (const { name, addr, lat, lon } of await query(`SELECT name, addr, lat, lon FROM '${path(`.cache/${parquet}`)}'
+  WHERE conf >= 0.5 AND regexp_matches(coalesce(name, '') || ' ' || coalesce(addr, ''), '(?i)(\\bap|sit|plaza|re[sz]id|i[sş] ?(merkez|han))')`)) {
+  const before = named.length;
+  if (addr) collect(addr, lat, lon);
+  // Adresi binayı söylemiyorsa yerin kendi adı bina olabilir; "Saray Apart Otel" değildir.
+  if (named.length === before && name && !/otel|hotel|pansiyon|emlak|yönetici/i.test(name)) collect(name, lat, lon);
+}
+for (const line of (await readFile(path('.cache/osm/buildings.tsv'), 'utf8').catch(() => '')).split('\n').slice(1)) {
+  const [name, lat, lon] = line.split('\t');
+  if (lon) collect(name, Number(lat), Number(lon));
+}
+await writeFile(path('.cache/named.csv'), ['id,lat,lon', ...named.map((b, i) => `${i},${b.lat},${b.lon}`)].join('\n'));
+await db.run(`CREATE TABLE named AS SELECT * FROM read_csv('${path('.cache/named.csv')}', header=true)`);
 await db.run(`CREATE TABLE point AS
   SELECT 'w' || way AS id, ST_Point(points[(len(points) + 1) // 2].lon, points[(len(points) + 1) // 2].lat) AS at FROM way
-  UNION ALL SELECT 'a' || id, ST_Point(lon, lat) FROM addr`);
+  UNION ALL SELECT 'a' || id, ST_Point(lon, lat) FROM addr
+  UNION ALL SELECT 'b' || id, ST_Point(lon, lat) FROM named`);
 await db.run(`CREATE TABLE area AS SELECT subtype, name, ST_GeomFromWKB(shape) AS shape, ST_Area(ST_GeomFromWKB(shape)) AS size FROM '${areasFile}'`);
 const placed = new Map();
 for (const r of await query(`
@@ -328,6 +350,28 @@ for (const row of rows) {
   row.shortKeys = [...new Set(words.slice(1).map((_, i) => keyOf(words.slice(i + 1))))]
     .filter((k) => k.length >= 4 && !/^\d/.test(k) && k !== row.key);
 }
+// ---- apartman, site ve plazalar: aynı adı yazan yakın kayıtlar tek bina
+const sameName = new Map();
+named.forEach((b, i) => {
+  const { county, region, hood } = placed.get(`b${i}`) ?? {};
+  if (!region) return;
+  const area = areaId(areaName(region, county));
+  const id = `${b.key}|${area}`;
+  sameName.set(id, [...(sameName.get(id) ?? []), { ...b, area, hood: hood && `${hood.replace(/\s+(Mahallesi|Mah\.?)$/i, '')} Mahallesi` }]);
+});
+let buildings = 0;
+for (const all of sameName.values()) {
+  for (const group of clusters(all, (a, b) => distance(a, b) < SAME_BUILDING_M)) {
+    const at = central(group);
+    const [{ key, area }] = group;
+    rows.push({
+      key, kind: 'bina', name: mode(group.map((b) => b.name))[0], area, lat: at.lat, lon: at.lon,
+      hood: mode(group.map((b) => b.hood))[0] ?? nearestHood(at, area), weight: group.length,
+    });
+    buildings++;
+  }
+}
+console.log(`${named.length} kayıttan ${buildings} apartman, site ve plaza`);
 console.log(`${linked} sokak ${[...byPlace.values()].filter((r) => r.streets).length} yerleşime bağlandı`);
 console.log(`kapı no: OSM ${osmDoors}, yerlerden ${placeDoors}, tekil ${doorTotal}; haritada olmayan sokak ${drawnFromPlaces}`);
 console.log(`iki kaynakta da olan ${gaps.length} kapı arasındaki fark: ortanca ${gaps[gaps.length >> 1]?.toFixed(0)} m, %90 ${gaps[Math.floor(gaps.length * 0.9)]?.toFixed(0)} m`);

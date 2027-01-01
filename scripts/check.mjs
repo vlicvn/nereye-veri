@@ -12,7 +12,7 @@ const MAX_LOSS = 0.1;
 /** İlk çalışmada karşılaştıracak özet yoktur. */
 const LEAST = {
   fuel: 15000, charging: 1500, parking: 20000, food: 150000, cafe: 60000, pharmacy: 15000, hospital: 1500,
-  mosque: 20000, market: 20000, cameras: 500, streets: 300000,
+  mosque: 20000, market: 20000, cameras: 500, streets: 300000, buildings: 50000,
 };
 const WORLD = [-180, -90, 180, 90];
 
@@ -33,7 +33,14 @@ for (const layer of Object.keys(places.layers)) {
   if (!layer.endsWith('~')) counts[layer] = (await places.rows(layer, [WORLD])).length;
 }
 counts.streets = 0;
-for (let b = 0; b < addresses.keys.length; b++) counts.streets += (await addresses.block(b)).filter((line) => !line.includes('\t=\t')).length;
+counts.buildings = 0;
+for (let b = 0; b < addresses.keys.length; b++) {
+  for (const line of await addresses.block(b)) {
+    const kind = line.split('\t')[1];
+    if (kind === 'bina') counts.buildings++;
+    else if (kind !== '=') counts.streets++;
+  }
+}
 console.table(counts);
 for (const [name, least] of Object.entries(LEAST)) assert.ok(counts[name] >= least, `${name}: ${counts[name]}, en az ${least} olmalı`);
 for (const [name, before] of Object.entries(previous.counts ?? {})) {

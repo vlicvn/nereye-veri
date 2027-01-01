@@ -4,7 +4,7 @@
 //   dizin   : blok başına 2 × i32 (konum, uzunluk)
 //   anahtar : blokların ilk anahtarları, satır satır (başlıkta keysLength)
 //   bloklar : anahtara göre sıralı satırlar "anahtar⇥tür⇥ad⇥mahalle⇥ilçe no⇥enlem⇥boylam⇥ilk kapı⇥kapı sayısı",
-//             yerleşimde ayrıca "⇥ilk sokak⇥sokak sayısı"; adın sonu için "hilmi⇥=⇥tunalihilmi"
+//             (tür "bina": apartman, site), yerleşimde ayrıca "⇥ilk sokak⇥sokak sayısı"; adın sonu için "hilmi⇥=⇥tunalihilmi"
 //   kapılar : 3 × i16 (numara, sokağın noktasından enlem ve boylam farkı ×1e5)
 //   sokaklar: i32 (blok × 64 + satır), yerleşim yerleşim, önemlisi önce (başlıkta streetsAt)
 import { Buffer } from 'node:buffer';

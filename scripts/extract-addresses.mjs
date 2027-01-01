@@ -13,6 +13,9 @@ const clean = (s) => (s ?? '').replace(/[\t\r\n]+/g, ' ').trim();
 const streets = []; // [ad, [düğüm kimlikleri]]
 const numbers = []; // [kapı no, sokak, mahalle, enlem, boylam] ya da düğüm kimliği
 const settlements = [];
+/** Adı yazılmış apartman, site ve plazalar: [ad, enlem, boylam] ya da düğüm kimliği */
+const buildings = [];
+const BUILDING_NAME = /(apartman|(^|\s)apt?(\.|\s|$)|sitesi|plaza|rezidans|residence|iş ?(merkezi|hanı))/i;
 const wanted = new Map();
 const want = (ref) => wanted.set(ref, undefined);
 
@@ -29,6 +32,16 @@ for await (const batch of createOSMStream(file, { withInfo: false })) {
       picked.forEach(want);
       streets.push([name, picked]);
     }
+    const houseName = clean(tags['addr:housename']);
+    const building = houseName ? (BUILDING_NAME.test(houseName) ? houseName : `${houseName} Apartmanı`)
+      : name && BUILDING_NAME.test(name) && !tags.highway ? name : '';
+    if (building) {
+      if (type === 'node') buildings.push([building, item.lat, item.lon]);
+      else {
+        want(item.refs[0]);
+        buildings.push([building, item.refs[0]]);
+      }
+    }
     const number = clean(tags['addr:housenumber']);
     const street = clean(tags['addr:street']);
     if (number && street) {
@@ -41,7 +54,7 @@ for await (const batch of createOSMStream(file, { withInfo: false })) {
     }
   }
 }
-console.log(`1. geçiş: ${streets.length} sokak parçası, ${numbers.length} kapı no, ${settlements.length} yerleşim`);
+console.log(`1. geçiş: ${streets.length} sokak parçası, ${numbers.length} kapı no, ${settlements.length} yerleşim, ${buildings.length} bina adı`);
 
 for await (const batch of createOSMStream(file, { withInfo: false, withTags: false })) {
   for (const item of Array.isArray(batch) ? batch : [batch])
@@ -62,4 +75,9 @@ await save('numbers', 'number\tstreet\tarea\tlat\tlon', numbers.flatMap((n) => {
   return point ? [[...n.slice(0, 3), ...point]] : [];
 }));
 await save('settlements', 'name\tkind\tlat\tlon', settlements);
+await save('buildings', 'name\tlat\tlon', buildings.flatMap((b) => {
+  if (b.length === 3) return [b];
+  const point = wanted.get(b[1]);
+  return point ? [[b[0], ...point]] : [];
+}));
 console.log('yazıldı');

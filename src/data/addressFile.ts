@@ -5,7 +5,7 @@ import {
 import type { ReadBytes } from './placeFile.ts';
 
 /** scripts/address-file.mjs'in yazdığı dosyada ada göre arar; yalnızca ilgili bloklar okunur. */
-type Kind = StreetType | 'yol' | 'il' | 'ilce' | 'mahalle' | 'koy';
+type Kind = StreetType | 'yol' | 'il' | 'ilce' | 'mahalle' | 'koy' | 'bina';
 type Row = {
   kind: Kind;
   name: string;
@@ -31,6 +31,15 @@ export type AddressHit = {
   isStreet: boolean;
 };
 
+/** Yazıda geçen yerleşim; used: adını ve ilçesini anlatan kelimelerin sırası */
+export type Area = {
+  kind: 'il' | 'ilce' | 'mahalle' | 'koy';
+  name: string;
+  detail: string;
+  position: LngLat;
+  used: number[];
+};
+
 const PREFIX_BYTES = 8;
 const SCALE = 1e5;
 const MAX_CACHED_BLOCKS = 200;
@@ -52,12 +61,19 @@ const MAX_FULL_NAMES = 24;
 /** Kısa adla bulunan, tam adı yazılandan sonra gelir. */
 const SHORT_NAME_KM = 10;
 const MIN_LOOSE = 4;
+const MAX_AREA_WORDS = 4;
+/** Aynı ilçede bundan yakın iki kayıt aynı mahalledir. */
+const SAME_AREA_M = 2000;
+/** Türü yazılmamış mahalle ya da köy bundan uzaksa kelime büyük olasılıkla sokak adıdır. */
+const GUESSED_AREA_KM = 60;
 const ROWS_PER_BLOCK = 64;
 /** Aynı sokağın mahalle mahalle bölünmüş parçaları listede bir kez çıkar. */
 const SAME_STREET_M = 1500;
 /** Yazılan ilçe veya il, aynı adlı bir mahalleden önce gelir. */
 const NAMED_AREA_KM = 500;
-const isStreet = (kind: Kind) => !/^(il|ilce|mahalle|koy)$/.test(kind);
+const BUILDING = /^(apt|ap|apartman|apartmani|site|sitesi|plaza|residence|rezidans|blok)$/;
+const isPlace = (kind: Kind) => /^(il|ilce|mahalle|koy)$/.test(kind);
+const isStreet = (kind: Kind) => !isPlace(kind) && kind !== 'bina';
 /** Yerleşimin büyüklüğü, yakınlık sıralamasında km cinsinden öncelik */
 const HEAD_START_KM: Partial<Record<Kind, number>> = { il: 3000, ilce: 600, mahalle: 20, koy: 20 };
 
@@ -122,6 +138,61 @@ export class AddressFile {
     }
     if (kept.length === 0) return [];
     return door === undefined ? this.list(kept, wantsDoor) : this.locate(kept, door);
+  }
+
+  /**
+   * Yazıda geçen il, ilçe, mahalle ya da köy: en çok kelimeyi açıklayanlar, yakını önce. İlçesi yazılmamış
+   * "Yeni Mahalle" gibi adlarda hepsi döner. Sokak ve apartman adının son kelimesi yerleşim sayılmaz.
+   */
+  async findAreas(words: Word[], near?: LngLat): Promise<Area[]> {
+    const isFree = (i: number) =>
+      !words[i].street && !words[i].area && !BUILDING.test(words[i].text) &&
+      !words[i + 1]?.street && !BUILDING.test(words[i + 1]?.text ?? '');
+    const free = words.flatMap((_, i) => (isFree(i) ? [i] : []));
+    let found: { row: Row; used: number[]; explained: number; isNamed: boolean; score: number }[] = [];
+    let most = 0;
+    for (const start of free) {
+      for (let length = 1; length <= MAX_AREA_WORDS && free.includes(start + length - 1); length++) {
+        const own = Array.from({ length }, (_, i) => start + i);
+        const type = words[start + length];
+        const key = keyOf(own.map((i) => words[i]));
+        // "yenimahalle" bitişik de yazılır.
+        const joined = key.match(/^(.{2,})mahalle(si)?$/)?.[1];
+        const isNamed = type?.area === true || joined !== undefined;
+        const rows = (await this.rows(key, false)).filter((row) => !isNamed || !/^il/.test(row.kind));
+        // "Yeni Mahalle" Ankara'nın Yenimahalle ilçesi de olabilir.
+        if (joined) rows.push(...(await this.rows(joined, false)), ...(await this.rows(key, false)).filter((row) => /^il/.test(row.kind)));
+        else if (isNamed) rows.push(...(await this.rows(key + type.text, false)));
+        for (const row of rows) {
+          if (!isPlace(row.kind) || row.isShort) continue;
+          const parts = fold(`${row.hood} ${row.area}`).split(/[^a-z0-9]+/);
+          const used = [...own, ...free.filter((i) => !own.includes(i) && parts.some((p) => p.startsWith(words[i].text)))];
+          const distance = near ? distanceM(near, [row.lon, row.lat]) / 1000 : 0;
+          const isGuess = !isNamed && used.length === 1 && /^(mahalle|koy)$/.test(row.kind);
+          if (isGuess && distance > GUESSED_AREA_KM) continue;
+          const explained = used.length + (isNamed ? 1.5 : 0);
+          if (explained < most) continue;
+          most = explained;
+          // Türü yazılmışsa büyüklük değil yakınlık belirler: yoksa uzaktaki ilçe yandaki mahalleyi geçer.
+          const headStart = isNamed ? 0 : (HEAD_START_KM[row.kind] ?? 0);
+          found.push({ row, used, explained, isNamed, score: headStart - distance });
+        }
+      }
+    }
+    found = found.filter(({ explained }) => explained === most).sort((a, b) => b.score - a.score);
+    // Türü yazılmamışsa tek bir yer kastedilir: "osmangazi" ilçedir, aynı adlı mahalleler değil.
+    if (!found[0]?.isNamed) found.splice(1);
+    // Aynı mahalle iki adla kayıtlı olabilir: "Yeni Mahallesi", "Yeni Mahalle Mahallesi".
+    const isSame = (a: Row, b: Row) =>
+      a.area === b.area && distanceM([a.lon, a.lat], [b.lon, b.lat]) < SAME_AREA_M;
+    found = found.filter(({ row }, i) => !found.slice(0, i).some((other) => isSame(other.row, row)));
+    return found.map(({ row, used }) => ({ ...hitOf(row), kind: row.kind as Area['kind'], used }));
+  }
+
+  /** Adı bu kelimeler olan apartman, site ve plazalar */
+  async findBuildings(words: string[]): Promise<AddressHit[]> {
+    const rows = await this.rows(words.join(''), false, true);
+    return rows.filter(({ kind, isShort }) => kind === 'bina' && !isShort).map((row) => hitOf(row));
   }
 
   /**
@@ -253,7 +324,7 @@ export class AddressFile {
   }
 
   /** Anahtarı eşit olan, isTyping ise key ile başlayan satırlar; kısa adlar tam adlarıyla. */
-  private async rows(key: string, isTyping: boolean): Promise<Row[]> {
+  private async rows(key: string, isTyping: boolean, hasBuildings = false): Promise<Row[]> {
     if (key === '' || (isTyping && key.length < MIN_PREFIX)) return [];
     const isMatch = (candidate: string) => (isTyping ? candidate.startsWith(key) : candidate === key);
     const found: Row[] = [];
@@ -265,8 +336,10 @@ export class AddressFile {
       for (const line of await this.block(b)) {
         if (!isMatch(keyIn(line))) continue;
         const fullName = fullNameIn(line);
-        if (fullName === undefined) found.push(this.parse(line));
-        else if (fullNames.size < MAX_FULL_NAMES && !isMatch(fullName)) fullNames.add(fullName);
+        // Binalar yalnızca istenince: "saray" araması apartmanlarla dolmasın.
+        if (fullName === undefined) {
+          if (hasBuildings || !isBuilding(line)) found.push(this.parse(line));
+        } else if (fullNames.size < MAX_FULL_NAMES && !isMatch(fullName)) fullNames.add(fullName);
       }
     }
         for (const fullName of fullNames) {
@@ -344,6 +417,7 @@ export class AddressFile {
 
 const keyIn = (line: string) => line.slice(0, line.indexOf('\t'));
 /** "hilmi⇥=⇥tunalihilmi": kısa ad kaydı */
+const isBuilding = (line: string) => line.startsWith('bina\t', line.indexOf('\t') + 1);
 const fullNameIn = (line: string) => /^[^\t]*\t=\t(.*)$/.exec(line)?.[1];
 
 const isRepeat = (a: Row, b: Row) =>
