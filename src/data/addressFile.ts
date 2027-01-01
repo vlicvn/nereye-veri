@@ -180,6 +180,11 @@ export class AddressFile {
       }
     }
     found = found.filter(({ explained }) => explained === most).sort((a, b) => b.score - a.score);
+    if (found.length > 1 && found[0].isNamed) {
+      // Yazılan il ya da ilçede bu adda kayıtlı mahalle yoksa il ya da ilçenin kendisi geçerlidir.
+      const city = await this.cityIn(words, free.filter((i) => !found[0].used.includes(i)));
+      if (city) return [{ ...city, used: [...found[0].used, ...city.used] }];
+    }
     // Türü yazılmamışsa tek bir yer kastedilir: "osmangazi" ilçedir, aynı adlı mahalleler değil.
     if (!found[0]?.isNamed) found.splice(1);
     // Aynı mahalle iki adla kayıtlı olabilir: "Yeni Mahallesi", "Yeni Mahalle Mahallesi".
@@ -187,6 +192,18 @@ export class AddressFile {
       a.area === b.area && distanceM([a.lon, a.lat], [b.lon, b.lat]) < SAME_AREA_M;
     found = found.filter(({ row }, i) => !found.slice(0, i).some((other) => isSame(other.row, row)));
     return found.map(({ row, used }) => ({ ...hitOf(row), kind: row.kind as Area['kind'], used }));
+  }
+
+  /** Bu kelimelerden il ya da ilçe adı olan; sokak ve apartman adının parçası olan kelime sayılmaz. */
+  private async cityIn(words: Word[], indexes: number[]): Promise<Area | undefined> {
+    for (const i of indexes) {
+      const next = words.slice(i).find((w) => w.street || w.area || BUILDING.test(w.text));
+      if (next && !next.area) continue;
+      const rows = (await this.rows(words[i].text, false)).filter((row) => /^il/.test(row.kind) && !row.isShort);
+      const row = rows.find(({ kind }) => kind === 'il') ?? rows[0];
+      if (row) return { ...hitOf(row), kind: row.kind as Area['kind'], used: [i] };
+    }
+    return undefined;
   }
 
   /** Adı bu kelimeler olan apartman, site ve plazalar */
