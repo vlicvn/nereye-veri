@@ -9,8 +9,8 @@
     },
     "addresses": {
       "name": "addresses.db",
-      "size": 33721892,
-      "md5": "d2f8d3b6195879c3cfc6a0442e8ccd65"
+      "size": 42011696,
+      "md5": "d11056c9191005795496fa204fed3048"
     }
   },
   "counts": {
@@ -30,6 +30,7 @@
     "toilet": 2994,
     "rest": 789,
     "cameras": 1367,
-    "streets": 356236
+    "streets": 356236,
+    "buildings": 100070
   }
 }
