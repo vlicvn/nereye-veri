@@ -71,9 +71,10 @@ export function decodePolyline(encoded: string, precision = 6): LngLat[] {
 }
 
 export function formatDistance(m: number): string {
-  if (m < 1000) return `${Math.round(m / 10) * 10} m`;
+  // Yuvarlanınca 1000 m ve 10,0 km çıkmasın.
+  if (m < 995) return `${Math.round(m / 10) * 10} m`;
   const km = m / 1000;
-  return `${km < 10 ? km.toFixed(1).replace('.', ',') : Math.round(km)} km`;
+  return `${km < 9.95 ? km.toFixed(1).replace('.', ',') : Math.round(km)} km`;
 }
 
 export function formatDuration(seconds: number): string {

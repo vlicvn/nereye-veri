@@ -43,8 +43,8 @@ jobs:
           tag="veri-$release-$GITHUB_RUN_NUMBER"
           gh release create "$tag" assets/places.db assets/addresses.db veri.json --draft --title "Veri $release" --notes-file notlar.md
           gh release edit "$tag" --draft=false --latest
-          # Son dört sürüm kalır.
-          gh release list --limit 50 --json tagName,createdAt --jq 'sort_by(.createdAt) | reverse | .[4:] | .[].tagName' |
+          # Son dört sürüm kalır; yol verisinin sürümüne (yollar.yml) dokunulmaz.
+          gh release list --limit 50 --json tagName,createdAt --jq 'map(select(.tagName | startswith("veri-"))) | sort_by(.createdAt) | reverse | .[4:] | .[].tagName' |
             while read -r old; do gh release delete "$old" --yes --cleanup-tag; done
       - name: Özeti kaydet
         # Değişiklik olmayan depoda GitHub zamanlanmış işleri 60 gün sonra durdurur.

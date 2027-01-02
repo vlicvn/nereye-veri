@@ -48,7 +48,7 @@ export function forEachInBounds(table: Table, bounds: Bounds, visit: (index: num
  */
 export function sampleRows(rows: string[], bounds: Bounds, grid: number, perCell: number): string[] {
   const [west, south, east, north] = bounds.map((v) => v * SCALE);
-  const counts = new Uint8Array(grid * grid);
+  const counts = new Uint32Array(grid * grid);
   return rows.filter((row) => {
     const lat = parseInt(row, 10);
     const lon = parseInt(row.slice(row.indexOf('\t') + 1), 10);

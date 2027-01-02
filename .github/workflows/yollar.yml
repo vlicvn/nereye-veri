@@ -1,0 +1,46 @@
+name: Yolları güncelle
+
+on:
+  schedule:
+    - cron: '17 4 2 * *' # Her ayın 2'si 07.17 (Türkiye)
+  workflow_dispatch:
+  # Üretim kodu değişince eldeki veri de hemen yenilenir.
+  push:
+    branches: [main]
+    paths: [scripts/yollar.py, .github/workflows/yollar.yml]
+
+permissions:
+  contents: write
+
+concurrency: yollar
+
+jobs:
+  yollar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      # Telefondaki motor 3.9.2'dir (modules/road-engine); 3.9'dan çıkmadan yükseltilebilir.
+      - run: pip install pyvalhalla==3.9.1
+      - name: OpenStreetMap dosyasını indir
+        run: |
+          curl -fsSL --retry 5 --retry-delay 30 -R -o turkey.osm.pbf https://download.geofabrik.de/europe/turkey-latest.osm.pbf
+          echo "GUN=$(date -u -r turkey.osm.pbf +%Y%m%d)" >> "$GITHUB_ENV"
+      - name: Yolları üret, dene ve paketle
+        run: python scripts/yollar.py turkey.osm.pbf cikti "$GUN"
+      - name: Yayınla
+        # Hep aynı adreste durur: uygulama releases/download/yollar/yol.json dosyasına bakar.
+        run: |
+          gh release view yollar >/dev/null 2>&1 ||
+            gh release create yollar --latest=false --title "Türkiye yolları" --notes "İnternetsiz rota için yol verisi. Kaynak ve lisans: © OpenStreetMap katkıda bulunanlar (ODbL 1.0)."
+          # Önce büyük dosya, sonra özet: özet hiçbir zaman olmayan dosyayı göstermez.
+          gh release upload yollar "cikti/yollar-$GUN.tar.gz" --clobber
+          gh release upload yollar cikti/yol.json --clobber
+          # O sırada eskisini indirenler yarıda kalmasın diye son iki dosya durur.
+          gh release view yollar --json assets --jq '.assets[].name | select(startswith("yollar-"))' | sort -r | tail -n +3 |
+            while read -r old; do gh release delete-asset yollar "$old" --yes; done
